@@ -9,6 +9,8 @@ use kryptstream::net::session::{SessionEvent, SessionServer};
 use kryptstream::protocol::pairing::QrPayload;
 use qrcode::{Color, EcLevel, QrCode};
 
+use crate::camera_view::CameraView;
+
 pub struct PairingView {
     server: Result<SessionServer, io::Error>,
     listener_error: Option<String>,
@@ -18,6 +20,7 @@ pub struct PairingView {
     address_error: Option<String>,
     next_refresh: Instant,
     qr: Option<egui::TextureHandle>,
+    camera: CameraView,
 }
 
 impl PairingView {
@@ -31,6 +34,7 @@ impl PairingView {
             address_error: None,
             next_refresh: Instant::now(),
             qr: None,
+            camera: CameraView::default(),
         }
     }
 
@@ -70,6 +74,7 @@ impl PairingView {
                 } else {
                     ui.label("Network RTT: waiting for first reply");
                 }
+                self.camera.show(ui, server);
                 return;
             }
 

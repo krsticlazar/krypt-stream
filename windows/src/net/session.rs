@@ -1,14 +1,19 @@
-//! Accepts one control session at a time and reports pairing and RTT to the UI.
-//! All socket I/O runs on the listener thread.
+//! Accepts one control session at a time and serializes all TCP control messages.
 
 use std::io::{self, Read};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::framing::{read_frame, write_frame};
+use super::receive_udp::POLL;
+use super::stream_control::{CameraView, StreamControl};
 use crate::protocol::control::{Message, Role};
+use crate::video::RgbaFrame;
+
+pub use super::stream_control::{CameraSnapshot, CameraStatus};
 
 const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 const PING_INTERVAL: Duration = Duration::from_secs(1);
@@ -24,8 +29,9 @@ pub enum SessionEvent {
 
 pub struct SessionServer {
     port: u16,
-    events: Receiver<SessionEvent>,
-    stop: Option<Sender<()>>,
+    events: Option<Receiver<SessionEvent>>,
+    stop: Option<SyncSender<()>>,
+    camera: Arc<Mutex<CameraView>>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -33,15 +39,18 @@ impl SessionServer {
     pub fn start() -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))?;
         let port = listener.local_addr()?.port();
-        let (send_event, events) = mpsc::channel();
-        let (stop, stop_requested) = mpsc::channel();
+        let (send_event, events) = mpsc::sync_channel(32);
+        let (stop, stop_requested) = mpsc::sync_channel(0);
+        let camera = Arc::new(Mutex::new(CameraView::default()));
+        let view = Arc::clone(&camera);
         let worker = thread::Builder::new()
             .name("control-session".into())
-            .spawn(move || listen(listener, send_event, stop_requested))?;
+            .spawn(move || listen(listener, send_event, stop_requested, view))?;
         Ok(Self {
             port,
-            events,
+            events: Some(events),
             stop: Some(stop),
+            camera,
             worker: Some(worker),
         })
     }
@@ -51,13 +60,27 @@ impl SessionServer {
     }
 
     pub fn events(&self) -> &Receiver<SessionEvent> {
-        &self.events
+        self.events.as_ref().unwrap()
+    }
+
+    pub fn camera_snapshot(&self) -> CameraSnapshot {
+        self.camera.lock().unwrap().snapshot
+    }
+
+    pub fn toggle_camera(&self) {
+        self.camera.lock().unwrap().toggle();
+    }
+
+    /// Calls the display callback for one frame and counts it as displayed.
+    pub fn display_camera_frame(&self, show: impl FnOnce(RgbaFrame)) -> bool {
+        self.camera.lock().unwrap().display(show)
     }
 }
 
 impl Drop for SessionServer {
     fn drop(&mut self) {
         drop(self.stop.take());
+        drop(self.events.take());
         let worker = self.worker.take().unwrap();
         // Wake a blocking accept if there is no active session.
         let wake = SocketAddrV4::new(Ipv4Addr::LOCALHOST, self.port).into();
@@ -67,14 +90,19 @@ impl Drop for SessionServer {
     }
 }
 
-fn listen(listener: TcpListener, events: Sender<SessionEvent>, stop: Receiver<()>) {
+fn listen(
+    listener: TcpListener,
+    events: SyncSender<SessionEvent>,
+    stop: Receiver<()>,
+    camera: Arc<Mutex<CameraView>>,
+) {
     while stop.try_recv() == Err(TryRecvError::Empty) {
         match listener.accept() {
             Ok((stream, peer)) => {
                 if stop.try_recv() != Err(TryRecvError::Empty) {
                     break;
                 }
-                let _ = Session::new(stream, &stop).run(peer, &events);
+                let _ = Session::new(stream, &stop, Arc::clone(&camera)).run(peer, &events);
                 let _ = events.send(SessionEvent::Waiting);
             }
             Err(error)
@@ -99,10 +127,11 @@ struct Session<'a> {
     deadline: Instant,
     next_ping: Option<Instant>,
     outstanding_ping: Option<u64>,
+    media: StreamControl,
 }
 
 impl<'a> Session<'a> {
-    fn new(stream: TcpStream, stop: &'a Receiver<()>) -> Self {
+    fn new(stream: TcpStream, stop: &'a Receiver<()>, camera: Arc<Mutex<CameraView>>) -> Self {
         let now = Instant::now();
         Self {
             stream,
@@ -111,11 +140,12 @@ impl<'a> Session<'a> {
             deadline: now + FRAME_TIMEOUT,
             next_ping: None,
             outstanding_ping: None,
+            media: StreamControl::new(camera),
         }
     }
 
-    fn run(mut self, peer: SocketAddr, events: &Sender<SessionEvent>) -> io::Result<()> {
-        self.stream.set_read_timeout(Some(SOCKET_TIMEOUT))?;
+    fn run(mut self, peer: SocketAddr, events: &SyncSender<SessionEvent>) -> io::Result<()> {
+        self.stream.set_read_timeout(Some(POLL))?;
         self.stream.set_write_timeout(Some(SOCKET_TIMEOUT))?;
         self.stream.set_nodelay(true)?;
         write_frame(&mut self.stream, Message::Hello(Role::Windows))?;
@@ -128,6 +158,7 @@ impl<'a> Session<'a> {
         let now = Instant::now();
         self.deadline = now + FRAME_TIMEOUT;
         self.next_ping = Some(now + PING_INTERVAL);
+        self.media.start(&mut self.stream)?;
         let _ = events.send(SessionEvent::Paired(peer));
 
         while let Some(message) = read_frame(&mut self)? {
@@ -138,17 +169,11 @@ impl<'a> Session<'a> {
                     if self.outstanding_ping == Some(t) {
                         self.outstanding_ping = None;
                         let rtt = Duration::from_micros(self.timestamp_us() - t);
-                        let _ = events.send(SessionEvent::RoundTrip(rtt));
+                        let _ = events.try_send(SessionEvent::RoundTrip(rtt));
                     }
                 }
                 Message::Bye => return Ok(()),
-                // Media startup and its control commands are added with video.
-                _ => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "unexpected control message",
-                    ));
-                }
+                message => self.media.handle(&mut self.stream, message)?,
             }
             self.deadline = received_at + FRAME_TIMEOUT;
         }
@@ -185,6 +210,9 @@ impl Read for Session<'_> {
                 ));
             }
             self.check_deadline()?;
+            if self.next_ping.is_some() {
+                self.media.tick(&mut self.stream)?;
+            }
             if let Some(next) = self.next_ping
                 && Instant::now() >= next
             {
@@ -201,6 +229,9 @@ impl Read for Session<'_> {
                     ) => {}
                 result => {
                     self.check_deadline()?;
+                    if self.next_ping.is_some() {
+                        self.media.check_deadline()?;
+                    }
                     return result;
                 }
             }

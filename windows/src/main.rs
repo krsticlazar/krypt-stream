@@ -1,6 +1,7 @@
 // Opens the KryptStream window and retries with OpenGL if wgpu fails to start.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod camera_view;
 mod pairing_view;
 
 use std::cell::Cell;
