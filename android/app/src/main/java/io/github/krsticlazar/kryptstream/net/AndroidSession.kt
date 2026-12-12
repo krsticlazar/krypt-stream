@@ -2,11 +2,13 @@
 package io.github.krsticlazar.kryptstream.net
 
 import io.github.krsticlazar.kryptstream.protocol.ControlMessage
+import io.github.krsticlazar.kryptstream.protocol.Direction
 import io.github.krsticlazar.kryptstream.protocol.Role
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 internal const val CONTROL_TIMEOUT_MS = 5_000
@@ -14,6 +16,7 @@ internal const val CONTROL_TIMEOUT_MS = 5_000
 sealed interface SessionEvent {
     data class Paired(val peer: InetSocketAddress) : SessionEvent
     data class RoundTrip(val microseconds: Long) : SessionEvent
+    data class StreamChanged(val direction: Direction?, val ready: Boolean) : SessionEvent
     data object PeerClosed : SessionEvent
     data object Disconnected : SessionEvent
     data class Failed(val reason: String) : SessionEvent
@@ -22,11 +25,17 @@ sealed interface SessionEvent {
 class AndroidSession private constructor(
     private val candidates: List<InetSocketAddress>,
     private val factory: CaptureFactory,
+    private val target: ScreenTarget,
     private val onEvent: (SessionEvent) -> Unit,
 ) {
     private val connectLock = Any()
+    private val request = AtomicReference<Direction?>()
     private var connectingSocket: Socket? = null
     @Volatile private var disconnectRequested = false
+
+    fun requestDirection(direction: Direction) {
+        request.set(direction)
+    }
 
     fun disconnect() {
         synchronized(connectLock) {
@@ -50,7 +59,7 @@ class AndroidSession private constructor(
                     }
                     paired = true
                     try {
-                        control.run(peer, factory, onEvent)
+                        control.run(peer, factory, target, { request.getAndSet(null) }, onEvent)
                     } finally {
                         if (disconnectRequested) {
                             try {
@@ -94,14 +103,15 @@ class AndroidSession private constructor(
         internal fun start(
             candidates: List<InetSocketAddress>,
             factory: CaptureFactory,
+            target: ScreenTarget = ScreenTarget(),
             onEvent: (SessionEvent) -> Unit,
         ): AndroidSession {
-            val session = AndroidSession(candidates.toList(), factory, onEvent)
+            val session = AndroidSession(candidates.toList(), factory, target, onEvent)
             thread(name = "control-session") { session.run() }
             return session
         }
 
         fun start(candidates: List<InetSocketAddress>, onEvent: (SessionEvent) -> Unit): AndroidSession =
-            start(candidates, factory = { throw IOException("Camera capture is unavailable") }, onEvent)
+            start(candidates, factory = { throw IOException("Camera capture is unavailable") }, onEvent = onEvent)
     }
 }

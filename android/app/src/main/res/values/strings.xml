@@ -15,5 +15,7 @@
     <string name="rtt_pending">Measuring network RTT…</string>
     <string name="rtt_ms">Network RTT: %1$.3f ms</string>
     <string name="disconnect">Disconnect</string>
+    <string name="show_windows_screen">Show Windows screen</string>
+    <string name="share_camera">Share phone camera</string>
     <string name="peer_closed">Windows closed the session.</string>
 </resources>

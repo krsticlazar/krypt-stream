@@ -1,4 +1,4 @@
-// Connects pairing, camera permission, and the Android capture pipeline to the session.
+// Connects pairing, direction controls, and Android media surfaces to the session.
 package io.github.krsticlazar.kryptstream
 
 import android.Manifest
@@ -23,7 +23,9 @@ import com.google.zxing.client.android.Intents
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import io.github.krsticlazar.kryptstream.net.AndroidSession
+import io.github.krsticlazar.kryptstream.net.ScreenTarget
 import io.github.krsticlazar.kryptstream.net.SessionEvent
+import io.github.krsticlazar.kryptstream.protocol.Direction
 import io.github.krsticlazar.kryptstream.protocol.QrPayload
 import io.github.krsticlazar.kryptstream.protocol.parseManualAddress
 import io.github.krsticlazar.kryptstream.video.CameraEncoderCapture
@@ -33,6 +35,9 @@ class MainActivity : ComponentActivity() {
     private var session by mutableStateOf<AndroidSession?>(null)
     private var peer by mutableStateOf<InetSocketAddress?>(null)
     private var rttUs by mutableStateOf<Long?>(null)
+    private var direction by mutableStateOf<Direction?>(null)
+    private var streamReady by mutableStateOf(false)
+    private val screenTarget = ScreenTarget()
     private var status by mutableStateOf("")
     private var error by mutableStateOf(false)
     private var pendingCandidates: List<InetSocketAddress>? = null
@@ -73,9 +78,13 @@ class MainActivity : ComponentActivity() {
                         rttUs = rttUs,
                         status = status,
                         error = error,
+                        direction = direction,
+                        streamReady = streamReady,
+                        screenTarget = screenTarget,
                         onScan = ::scan,
                         onConnect = { input -> connectFrom { listOf(parseManualAddress(input)) } },
                         onDisconnect = { session?.disconnect() },
+                        onDirection = { session?.requestDirection(it) },
                     )
                 }
             }
@@ -110,7 +119,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun connect(candidates: List<InetSocketAddress>) {
-        session = AndroidSession.start(candidates, factory = { CameraEncoderCapture(this, it) }) { event ->
+        session = AndroidSession.start(candidates, factory = { CameraEncoderCapture(this, it) }, target = screenTarget) { event ->
             runOnUiThread { if (!isDestroyed) handleEvent(event) }
         }
     }
@@ -119,10 +128,16 @@ class MainActivity : ComponentActivity() {
         when (event) {
             is SessionEvent.Paired -> peer = event.peer
             is SessionEvent.RoundTrip -> rttUs = event.microseconds
+            is SessionEvent.StreamChanged -> {
+                direction = event.direction
+                streamReady = event.ready
+            }
             else -> {
                 session = null
                 peer = null
                 rttUs = null
+                direction = null
+                streamReady = false
                 when (event) {
                     SessionEvent.PeerClosed -> showStatus(getString(R.string.peer_closed))
                     is SessionEvent.Failed -> showStatus(event.reason, isError = true)

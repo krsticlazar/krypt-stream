@@ -1,4 +1,4 @@
-// Reads the Exp-Golomb IDs needed to match AVC slices to their parameter sets.
+// Reads AVC RBSP bits and Exp-Golomb values after removing emulation prevention bytes.
 package io.github.krsticlazar.kryptstream.protocol
 
 internal class RbspBits(private val nal: ByteArray, private var offset: Int = 1) {
@@ -16,7 +16,12 @@ internal class RbspBits(private val nal: ByteArray, private var offset: Int = 1)
         return value - 1
     }
 
-    private fun bit(): Int {
+    fun se(): Int {
+        val value = ue()
+        return if (value % 2 == 0) -(value / 2) else value / 2 + 1
+    }
+
+    fun bit(): Int {
         if (remaining == 0) {
             if (zeroBytes == 2 && nal.getOrNull(offset) == 3.toByte()) {
                 offset++

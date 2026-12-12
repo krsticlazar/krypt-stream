@@ -2,6 +2,7 @@
 package io.github.krsticlazar.kryptstream.net
 
 import io.github.krsticlazar.kryptstream.protocol.ControlMessage
+import io.github.krsticlazar.kryptstream.protocol.Direction
 import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
@@ -20,7 +21,7 @@ internal class SessionControl(private val socket: Socket, private val disconnect
     private var outstandingPing: ULong? = null
     private val input = socket.getInputStream()
     private val output = socket.getOutputStream()
-    private var streams: CameraStreamControl? = null
+    private var pollStreams: (() -> Unit)? = null
 
     init {
         socket.soTimeout = 100
@@ -34,7 +35,7 @@ internal class SessionControl(private val socket: Socket, private val disconnect
                 if (disconnectRequested()) throw IOException("Disconnected")
                 checkDeadline()
                 sendPingIfDue()
-                streams?.poll()
+                pollStreams?.invoke()
                 val value = try {
                     input.read()
                 } catch (_: SocketTimeoutException) {
@@ -63,20 +64,26 @@ internal class SessionControl(private val socket: Socket, private val disconnect
         throw IOException("Peer closed during a control frame", error)
     }
 
-    fun run(peer: InetSocketAddress, factory: CaptureFactory, onEvent: (SessionEvent) -> Unit) {
+    fun run(
+        peer: InetSocketAddress,
+        factory: CaptureFactory,
+        target: ScreenTarget,
+        takeRequest: () -> Direction?,
+        onEvent: (SessionEvent) -> Unit,
+    ) {
         val now = System.nanoTime()
         frameDeadline = now + FRAME_TIMEOUT_NS
         nextPing = now + PING_INTERVAL_NS
         if (disconnectRequested()) return
         onEvent(SessionEvent.Paired(peer))
-        CameraStreamControl(socket.localAddress, peer.address, factory, ::send).use { streamControl ->
-            streams = streamControl
-            socket.soTimeout = 20
+        StreamControl(socket.localAddress, peer.address, factory, target, ::send, onEvent).use { streamControl ->
+            pollStreams = { streamControl.poll(takeRequest()) }
+            socket.soTimeout = 5
             runMessages(streamControl, onEvent)
         }
     }
 
-    private fun runMessages(streamControl: CameraStreamControl, onEvent: (SessionEvent) -> Unit) {
+    private fun runMessages(streamControl: StreamControl, onEvent: (SessionEvent) -> Unit) {
         while (true) {
             val message = receive() ?: return
             val receivedAt = System.nanoTime()

@@ -1,4 +1,4 @@
-// Shows pairing controls, connection progress, and network RTT with Compose.
+// Shows pairing and direction controls, network RTT, and the Windows stream in Compose.
 package io.github.krsticlazar.kryptstream
 
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +26,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import io.github.krsticlazar.kryptstream.net.ScreenTarget
+import io.github.krsticlazar.kryptstream.protocol.Direction
+import io.github.krsticlazar.kryptstream.video.ScreenVideo
 import java.net.InetSocketAddress
 
 @Composable
@@ -36,9 +39,13 @@ internal fun PairingScreen(
     rttUs: Long?,
     status: String,
     error: Boolean,
+    direction: Direction?,
+    streamReady: Boolean,
+    screenTarget: ScreenTarget,
     onScan: () -> Unit,
     onConnect: (String) -> Unit,
     onDisconnect: () -> Unit,
+    onDirection: (Direction) -> Unit,
 ) {
     var address by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
@@ -54,6 +61,22 @@ internal fun PairingScreen(
                     if (rttUs == null) stringResource(R.string.rtt_pending)
                     else stringResource(R.string.rtt_ms, rttUs / 1000.0),
                 )
+                if (direction == Direction.WINDOWS_SCREEN) {
+                    ScreenVideo(screenTarget, Modifier.fillMaxWidth())
+                }
+                val requested = if (direction == Direction.WINDOWS_SCREEN) {
+                    Direction.ANDROID_CAMERA
+                } else {
+                    Direction.WINDOWS_SCREEN
+                }
+                Button(enabled = streamReady, onClick = { onDirection(requested) }) {
+                    Text(
+                        stringResource(
+                            if (requested == Direction.ANDROID_CAMERA) R.string.share_camera
+                            else R.string.show_windows_screen,
+                        ),
+                    )
+                }
                 Button(onClick = onDisconnect) { Text(stringResource(R.string.disconnect)) }
             }
             connecting -> {

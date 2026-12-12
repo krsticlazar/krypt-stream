@@ -1,4 +1,4 @@
-// Applies Windows stream commands and keeps the session's UDP ports unique.
+// Applies Windows stream commands, relays local direction requests and keeps UDP ports unique.
 package io.github.krsticlazar.kryptstream.net
 
 import io.github.krsticlazar.kryptstream.protocol.ControlMessage
@@ -9,38 +9,50 @@ import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
 import java.nio.channels.DatagramChannel
 
-internal class CameraStreamControl(
+internal class StreamControl(
     private val localAddress: InetAddress,
     private val remoteAddress: InetAddress,
     private val factory: CaptureFactory,
+    private val target: ScreenTarget,
     private val send: (ControlMessage) -> Unit,
+    private val onEvent: (SessionEvent) -> Unit,
 ) : AutoCloseable {
     private val usedPorts = mutableSetOf<Int>()
     private val sequence = FrameSequence()
-    private var sender: CameraSender? = null
+    private var stream: MediaStream? = null
+    private var direction: Direction? = null
 
     fun handle(message: ControlMessage) {
-        val current = sender
+        val current = stream
         when (message) {
             is ControlMessage.StartStream -> {
-                if (current != null || message.direction != Direction.ANDROID_CAMERA) unexpected()
+                if (current != null) unexpected()
                 val deadline = System.nanoTime() + CONTROL_TIMEOUT_MS * 1_000_000L
-                val stream = CameraSender(bind(deadline), sequence, factory, deadline)
-                sender = stream
-                send(ControlMessage.UdpPort(stream.localPort.toUShort()))
+                val socket = bind(deadline)
+                val started = when (message.direction) {
+                    Direction.ANDROID_CAMERA -> CameraSender(socket, sequence, factory, deadline)
+                    Direction.WINDOWS_SCREEN -> ScreenReceiver(socket, target, deadline)
+                }
+                stream = started
+                direction = message.direction
+                send(ControlMessage.UdpPort(started.localPort.toUShort()))
+                onEvent(SessionEvent.StreamChanged(direction, ready = false))
             }
             is ControlMessage.UdpPort -> {
                 if (current == null || current.exchangeComplete) unexpected()
                 current.agree(InetSocketAddress(remoteAddress, message.port.toInt()))
+                onEvent(SessionEvent.StreamChanged(direction, ready = true))
             }
             ControlMessage.StopStream -> {
                 if (current == null || !current.exchangeComplete) unexpected()
+                stream = null
+                direction = null
                 current.close(send)
-                sender = null
                 send(ControlMessage.StopStream)
+                onEvent(SessionEvent.StreamChanged(null, ready = true))
             }
             ControlMessage.KeyframeRequest -> {
-                if (current == null || !current.exchangeComplete) unexpected()
+                if (current !is CameraSender || !current.exchangeComplete) unexpected()
                 current.requestIdr()
             }
             is ControlMessage.Stats -> {
@@ -50,11 +62,17 @@ internal class CameraStreamControl(
         }
     }
 
-    fun poll() = sender?.poll(send)
+    fun poll(request: Direction?) {
+        val current = stream
+        if (request != null && request != direction && (current == null || current.exchangeComplete)) {
+            send(ControlMessage.StartStream(request))
+        }
+        current?.poll(send)
+    }
 
     override fun close() {
-        sender?.close()
-        sender = null
+        stream?.close()
+        stream = null
     }
 
     private fun bind(deadline: Long): DatagramChannel {

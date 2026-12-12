@@ -40,14 +40,18 @@ class Reassembler {
 
     // Pass only packets from the agreed socket and peer.
     fun receive(bytes: ByteArray, now: Duration): List<ReassemblyEvent> {
-        val events = mutableListOf<ReassemblyEvent>()
-        expire(now)?.let(events::add)
-        val (header, payload) = try {
+        val packet = try {
             MediaDatagram.decode(bytes)
         } catch (_: IllegalArgumentException) {
-            return events
+            return listOfNotNull(expire(now))
         }
+        return receive(packet, now)
+    }
 
+    internal fun receive(packet: MediaDatagram, now: Duration): List<ReassemblyEvent> {
+        val events = mutableListOf<ReassemblyEvent>()
+        expire(now)?.let(events::add)
+        val (header, payload) = packet
         val counter = header.frameCounter
         val previous = latest
         if (previous != null) {

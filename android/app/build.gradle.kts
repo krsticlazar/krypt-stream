@@ -1,4 +1,4 @@
-// Configures the Android application, its Compose UI, and its local JVM tests.
+// Configures the Android application, Compose UI, and shared fixtures for instrumented tests.
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -6,6 +6,7 @@ plugins {
 
 android {
     namespace = "io.github.krsticlazar.kryptstream"
+    sourceSets.getByName("androidTest").assets.directories.add(rootProject.file("../testdata/protocol_v1").path)
     compileSdk {
         version = release(37) {
             minorApiLevel = 2

@@ -19,7 +19,7 @@ internal class CameraSender(
     private val sequence: FrameSequence,
     private val factory: CaptureFactory,
     private val exchangeDeadline: Long,
-) : CaptureOutput {
+) : CaptureOutput, MediaStream {
     private val lock = Any()
     private val opening = ByteBuffer.allocate(MEDIA_RECEIVE_BUFFER_SIZE)
     private var peer: InetSocketAddress? = null
@@ -29,14 +29,14 @@ internal class CameraSender(
     private var waitingForIdr = true
     private var pendingIdr = false
     private var lastRequestNs: Long? = null
-    private var stats: SenderStats? = null
+    private var stats: StreamStats? = null
     private var failure: Exception? = null
     private var closed = false
 
-    val localPort: Int get() = (socket.localAddress as InetSocketAddress).port
-    val exchangeComplete: Boolean get() = peer != null
+    override val localPort: Int get() = (socket.localAddress as InetSocketAddress).port
+    override val exchangeComplete: Boolean get() = peer != null
 
-    fun agree(endpoint: InetSocketAddress) {
+    override fun agree(endpoint: InetSocketAddress) {
         // Discard anything queued before negotiation. The receiver retries its opener.
         do {
             checkExchangeDeadline(System.nanoTime())
@@ -46,14 +46,14 @@ internal class CameraSender(
         checkExchangeDeadline(now)
         peer = endpoint
         pathDeadline = now + TIMEOUT_NS
-        stats = SenderStats(now)
+        stats = StreamStats(now)
     }
 
     fun requestIdr() {
         synchronized(lock) { pendingIdr = true }
     }
 
-    fun poll(send: (ControlMessage) -> Unit) {
+    override fun poll(send: (ControlMessage) -> Unit) {
         val endpoint = peer
         if (endpoint == null) {
             checkExchangeDeadline(System.nanoTime())
@@ -134,7 +134,7 @@ internal class CameraSender(
                 }
                 synchronized(lock) {
                     if (closed) return
-                    stats!!.sent(System.nanoTime(), packet.size)
+                    stats!!.bytes(System.nanoTime(), packet.size)
                 }
             }
             synchronized(lock) {
@@ -171,7 +171,7 @@ internal class CameraSender(
         }
     }
 
-    fun close(send: ((ControlMessage) -> Unit)? = null) {
+    override fun close(send: ((ControlMessage) -> Unit)?) {
         val complete = synchronized(lock) {
             if (closed) return
             closed = true

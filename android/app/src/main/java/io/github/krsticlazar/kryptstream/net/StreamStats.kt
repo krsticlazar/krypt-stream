@@ -1,4 +1,4 @@
-// Records sender events in whole one-second buckets anchored at UDP port exchange.
+// Records media events in whole one-second buckets anchored at UDP port exchange.
 package io.github.krsticlazar.kryptstream.net
 
 import io.github.krsticlazar.kryptstream.protocol.ControlMessage
@@ -6,7 +6,7 @@ import java.util.ArrayDeque
 
 private const val SECOND_NS = 1_000_000_000L
 
-internal class SenderStats(startedNs: Long) {
+internal class StreamStats(startedNs: Long) {
     private var deadline = startedNs + SECOND_NS
     private val complete = ArrayDeque<ControlMessage.Stats>()
     private var frames = 0u
@@ -21,7 +21,7 @@ internal class SenderStats(startedNs: Long) {
         this.height = height.toUShort()
     }
 
-    fun sent(now: Long, length: Int) {
+    fun bytes(now: Long, length: Int) {
         roll(now)
         bytes = add(bytes, length.toUInt())
     }
@@ -31,9 +31,9 @@ internal class SenderStats(startedNs: Long) {
         frames = add(frames, 1u)
     }
 
-    fun drop(now: Long) {
+    fun drop(now: Long, count: ULong = 1u) {
         roll(now)
-        drops = add(drops, 1u)
+        drops = add(drops, minOf(count, UInt.MAX_VALUE.toULong()).toUInt())
     }
 
     fun takeComplete(now: Long): List<ControlMessage.Stats> {
