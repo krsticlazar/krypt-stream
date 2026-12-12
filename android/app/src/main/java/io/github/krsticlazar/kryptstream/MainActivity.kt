@@ -1,10 +1,13 @@
-// Connects the Compose pairing screen and QR scanner to the JVM session worker.
+// Connects pairing, camera permission, and the Android capture pipeline to the session.
 package io.github.krsticlazar.kryptstream
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -23,6 +26,7 @@ import io.github.krsticlazar.kryptstream.net.AndroidSession
 import io.github.krsticlazar.kryptstream.net.SessionEvent
 import io.github.krsticlazar.kryptstream.protocol.QrPayload
 import io.github.krsticlazar.kryptstream.protocol.parseManualAddress
+import io.github.krsticlazar.kryptstream.video.CameraEncoderCapture
 import java.net.InetSocketAddress
 
 class MainActivity : ComponentActivity() {
@@ -31,6 +35,17 @@ class MainActivity : ComponentActivity() {
     private var rttUs by mutableStateOf<Long?>(null)
     private var status by mutableStateOf("")
     private var error by mutableStateOf(false)
+    private var pendingCandidates: List<InetSocketAddress>? = null
+
+    private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val candidates = pendingCandidates
+        pendingCandidates = null
+        if (!granted) {
+            showStatus(getString(R.string.stream_camera_permission_needed), isError = true)
+        } else if (candidates != null) {
+            connect(candidates)
+        }
+    }
 
     private val scanner = registerForActivityResult(ScanContract()) { result ->
         val contents = result.contents
@@ -78,7 +93,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun connectFrom(parse: () -> List<InetSocketAddress>) {
-        if (session != null) return
+        if (session != null || pendingCandidates != null) return
         val candidates = try {
             parse()
         } catch (invalid: IllegalArgumentException) {
@@ -86,7 +101,16 @@ class MainActivity : ComponentActivity() {
             return
         }
         showStatus("")
-        session = AndroidSession.start(candidates) { event ->
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            connect(candidates)
+        } else {
+            pendingCandidates = candidates
+            cameraPermission.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun connect(candidates: List<InetSocketAddress>) {
+        session = AndroidSession.start(candidates, factory = { CameraEncoderCapture(this, it) }) { event ->
             runOnUiThread { if (!isDestroyed) handleEvent(event) }
         }
     }

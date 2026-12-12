@@ -21,6 +21,7 @@ sealed interface SessionEvent {
 
 class AndroidSession private constructor(
     private val candidates: List<InetSocketAddress>,
+    private val factory: CaptureFactory,
     private val onEvent: (SessionEvent) -> Unit,
 ) {
     private val connectLock = Any()
@@ -49,7 +50,7 @@ class AndroidSession private constructor(
                     }
                     paired = true
                     try {
-                        control.run(peer, onEvent)
+                        control.run(peer, factory, onEvent)
                     } finally {
                         if (disconnectRequested) {
                             try {
@@ -90,10 +91,17 @@ class AndroidSession private constructor(
     }
 
     companion object {
-        fun start(candidates: List<InetSocketAddress>, onEvent: (SessionEvent) -> Unit): AndroidSession {
-            val session = AndroidSession(candidates.toList(), onEvent)
+        internal fun start(
+            candidates: List<InetSocketAddress>,
+            factory: CaptureFactory,
+            onEvent: (SessionEvent) -> Unit,
+        ): AndroidSession {
+            val session = AndroidSession(candidates.toList(), factory, onEvent)
             thread(name = "control-session") { session.run() }
             return session
         }
+
+        fun start(candidates: List<InetSocketAddress>, onEvent: (SessionEvent) -> Unit): AndroidSession =
+            start(candidates, factory = { throw IOException("Camera capture is unavailable") }, onEvent)
     }
 }

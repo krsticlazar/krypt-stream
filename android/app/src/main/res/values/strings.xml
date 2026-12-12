@@ -5,6 +5,7 @@
     <string name="scan_qr">Scan Windows QR code</string>
     <string name="scan_prompt">Point the camera at the KryptStream QR code.</string>
     <string name="camera_permission_needed">Allow camera access to scan, or enter the Windows address.</string>
+    <string name="stream_camera_permission_needed">Allow camera access to stream your camera to Windows.</string>
     <string name="manual_address">Windows IPv4 address and port</string>
     <string name="address_example">192.168.1.10:5000</string>
     <string name="invalid_address">Invalid pairing address.</string>

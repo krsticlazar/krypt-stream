@@ -13,13 +13,14 @@ import java.util.concurrent.TimeUnit
 private val FRAME_TIMEOUT_NS = TimeUnit.MILLISECONDS.toNanos(CONTROL_TIMEOUT_MS.toLong())
 private val PING_INTERVAL_NS = TimeUnit.SECONDS.toNanos(1)
 
-internal class SessionControl(socket: Socket, private val disconnectRequested: () -> Boolean) {
+internal class SessionControl(private val socket: Socket, private val disconnectRequested: () -> Boolean) {
     private val origin = System.nanoTime()
     private var frameDeadline = origin + FRAME_TIMEOUT_NS
     private var nextPing: Long? = null
     private var outstandingPing: ULong? = null
     private val input = socket.getInputStream()
     private val output = socket.getOutputStream()
+    private var streams: CameraStreamControl? = null
 
     init {
         socket.soTimeout = 100
@@ -33,6 +34,7 @@ internal class SessionControl(socket: Socket, private val disconnectRequested: (
                 if (disconnectRequested()) throw IOException("Disconnected")
                 checkDeadline()
                 sendPingIfDue()
+                streams?.poll()
                 val value = try {
                     input.read()
                 } catch (_: SocketTimeoutException) {
@@ -61,12 +63,20 @@ internal class SessionControl(socket: Socket, private val disconnectRequested: (
         throw IOException("Peer closed during a control frame", error)
     }
 
-    fun run(peer: InetSocketAddress, onEvent: (SessionEvent) -> Unit) {
+    fun run(peer: InetSocketAddress, factory: CaptureFactory, onEvent: (SessionEvent) -> Unit) {
         val now = System.nanoTime()
         frameDeadline = now + FRAME_TIMEOUT_NS
         nextPing = now + PING_INTERVAL_NS
         if (disconnectRequested()) return
         onEvent(SessionEvent.Paired(peer))
+        CameraStreamControl(socket.localAddress, peer.address, origin, factory, ::send).use { streamControl ->
+            streams = streamControl
+            socket.soTimeout = 20
+            runMessages(streamControl, onEvent)
+        }
+    }
+
+    private fun runMessages(streamControl: CameraStreamControl, onEvent: (SessionEvent) -> Unit) {
         while (true) {
             val message = receive() ?: return
             val receivedAt = System.nanoTime()
@@ -78,8 +88,7 @@ internal class SessionControl(socket: Socket, private val disconnectRequested: (
                     onEvent(SessionEvent.RoundTrip(rtt.toLong()))
                 }
                 ControlMessage.Bye -> return
-                // Stream negotiation arrives with the video pipeline.
-                else -> throw IOException("Unexpected control message")
+                else -> streamControl.handle(message)
             }
             frameDeadline = receivedAt + FRAME_TIMEOUT_NS
         }
