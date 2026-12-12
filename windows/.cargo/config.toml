@@ -1,0 +1,3 @@
+# Statically link the MSVC runtime for a portable executable.
+[target.'cfg(all(target_os = "windows", target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
