@@ -1,0 +1,11 @@
+name	packets	advance_to_ms	expected
+in_order	idr_0@0,idr_1@10	10	frame=idr_frame@42
+reordered_with_duplicate	idr_1@0,idr_1@10,idr_0@99	99	frame=idr_frame@42
+missing	idr_0@0	100	drop=timeout@42
+late_at_deadline	idr_0@0,idr_1@100	100	drop=timeout@42
+higher_counter	idr_1@0,idr_43_1@10,idr_43_0@20	120	drop=superseded@42 frame=idr_frame@43
+timestamp_mismatch	idr_0@0,idr_1_other_timestamp@10,idr_1@20	120	drop=metadata@42
+flags_mismatch	idr_0@0,idr_1_other_flags@10,idr_1@20	120	drop=metadata@42
+lower_counter_ignored	idr_43_1@0,idr_0@10,idr_1@20,idr_43_0@30	130	frame=idr_frame@43
+completed_counter_ignored	idr_0@0,idr_1@10,idr_1@20,idr_0@30	130	frame=idr_frame@42
+different_duplicate	idr_1@0,idr_1_other_bytes@10,idr_0@20	120	drop=duplicate@42
