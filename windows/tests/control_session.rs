@@ -38,7 +38,7 @@ fn connect(server: &SessionServer) -> (TcpStream, u16) {
 
 #[test]
 fn loopback_pairs_measures_rtt_and_accepts_again_after_bye_and_eof() {
-    let server = SessionServer::start().unwrap();
+    let server = SessionServer::listen_on(Ipv4Addr::LOCALHOST).unwrap();
     let (mut client, _) = connect(&server);
 
     let mut ping = Vec::new();
@@ -88,7 +88,7 @@ fn loopback_pairs_measures_rtt_and_accepts_again_after_bye_and_eof() {
 
 #[test]
 fn valid_prefix_does_not_extend_the_frame_deadline() {
-    let server = SessionServer::start().unwrap();
+    let server = SessionServer::listen_on(Ipv4Addr::LOCALHOST).unwrap();
     let (mut client, port) = connect(&server);
     // Finish the media exchanges before measuring the independent TCP frame deadline.
     let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

@@ -66,7 +66,7 @@ fn recorded_annex_b_decodes_to_rgba() {
 
 #[test]
 fn fake_phone_opens_udp_displays_an_idr_and_restarts_in_the_same_session() {
-    let server = SessionServer::start().unwrap();
+    let server = SessionServer::listen_on(Ipv4Addr::LOCALHOST).unwrap();
     let mut phone = TcpStream::connect((Ipv4Addr::LOCALHOST, server.port())).unwrap();
     phone.set_read_timeout(Some(WAIT)).unwrap();
     phone.set_write_timeout(Some(WAIT)).unwrap();

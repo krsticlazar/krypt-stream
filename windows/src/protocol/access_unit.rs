@@ -1,6 +1,6 @@
 //! Checks v1 Annex-B framing and NAL types before an access unit goes to the codec.
 
-const START_CODE: [u8; 4] = [0, 0, 0, 1];
+pub(crate) const START_CODE: [u8; 4] = [0, 0, 0, 1];
 
 /// Returns NAL types in wire order. The codec checks slice data and parameter-set references.
 pub fn validate(bytes: &[u8], is_idr: bool) -> Result<Vec<u8>, &'static str> {

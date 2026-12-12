@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use super::media_stats::MediaStats;
 use super::reassembly::{Event, Reassembler};
-use super::receive_stats::ReceiveStats;
 use super::receive_udp::{self, Input, POLL};
 use crate::video::{RgbaFrame, VideoDecoder};
 
@@ -20,7 +20,7 @@ pub(super) struct Camera {
     stopped: Arc<AtomicBool>,
     workers: Vec<JoinHandle<()>>,
     recovery: Arc<Mutex<Recovery>>,
-    pub(super) stats: Arc<ReceiveStats>,
+    pub(super) stats: Arc<MediaStats>,
 }
 
 struct Recovery {
@@ -43,7 +43,7 @@ impl Camera {
                 next_request: started + REQUEST_INTERVAL,
                 last_request: None,
             })),
-            stats: Arc::new(ReceiveStats::new(started)),
+            stats: Arc::new(MediaStats::new(started)),
         };
 
         // Start consumers first so a producer always has someone to wake on teardown.
@@ -110,7 +110,7 @@ impl Drop for Camera {
 fn reassemble(
     packets: Receiver<Input>,
     frames: SyncSender<Event>,
-    stats: &ReceiveStats,
+    stats: &MediaStats,
     stopped: &AtomicBool,
 ) {
     let mut reassembler = Reassembler::default();
@@ -136,7 +136,7 @@ fn reassemble(
 fn decode(
     frames: Receiver<Event>,
     display: SyncSender<RgbaFrame>,
-    stats: &ReceiveStats,
+    stats: &MediaStats,
     recovery: &Mutex<Recovery>,
     stopped: &AtomicBool,
 ) {

@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use super::capture::{Capture, CaptureSource};
 use super::framing::{read_frame, write_frame};
 use super::receive_udp::POLL;
 use super::stream_control::{CameraView, StreamControl};
-use crate::protocol::control::{Message, Role};
+use crate::protocol::control::{Direction, Message, Role};
 use crate::video::RgbaFrame;
 
 pub use super::stream_control::{CameraSnapshot, CameraStatus};
@@ -28,7 +29,7 @@ pub enum SessionEvent {
 }
 
 pub struct SessionServer {
-    port: u16,
+    address: SocketAddrV4,
     events: Option<Receiver<SessionEvent>>,
     stop: Option<SyncSender<()>>,
     camera: Arc<Mutex<CameraView>>,
@@ -37,17 +38,26 @@ pub struct SessionServer {
 
 impl SessionServer {
     pub fn start() -> io::Result<Self> {
-        let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-        let port = listener.local_addr()?.port();
+        Self::listen_on(Ipv4Addr::UNSPECIFIED)
+    }
+
+    /// Listen on an OS-assigned port on the chosen interface.
+    pub fn listen_on(ip: Ipv4Addr) -> io::Result<Self> {
+        Self::start_with_capture(ip, Capture::start)
+    }
+
+    pub(super) fn start_with_capture(ip: Ipv4Addr, capture: CaptureSource) -> io::Result<Self> {
+        let listener = TcpListener::bind((ip, 0))?;
+        let address = SocketAddrV4::new(ip, listener.local_addr()?.port());
         let (send_event, events) = mpsc::sync_channel(32);
         let (stop, stop_requested) = mpsc::sync_channel(0);
         let camera = Arc::new(Mutex::new(CameraView::default()));
         let view = Arc::clone(&camera);
         let worker = thread::Builder::new()
             .name("control-session".into())
-            .spawn(move || listen(listener, send_event, stop_requested, view))?;
+            .spawn(move || listen(listener, send_event, stop_requested, view, capture))?;
         Ok(Self {
-            port,
+            address,
             events: Some(events),
             stop: Some(stop),
             camera,
@@ -56,7 +66,7 @@ impl SessionServer {
     }
 
     pub fn port(&self) -> u16 {
-        self.port
+        self.address.port()
     }
 
     pub fn events(&self) -> &Receiver<SessionEvent> {
@@ -71,6 +81,14 @@ impl SessionServer {
         self.camera.lock().unwrap().toggle();
     }
 
+    pub fn request_direction(&self, direction: Direction) {
+        self.camera.lock().unwrap().request(Some(direction));
+    }
+
+    pub fn stop_stream(&self) {
+        self.camera.lock().unwrap().request(None);
+    }
+
     /// Calls the display callback for one frame and counts it as displayed.
     pub fn display_camera_frame(&self, show: impl FnOnce(RgbaFrame)) -> bool {
         self.camera.lock().unwrap().display(show)
@@ -83,7 +101,11 @@ impl Drop for SessionServer {
         drop(self.events.take());
         let worker = self.worker.take().unwrap();
         // Wake a blocking accept if there is no active session.
-        let wake = SocketAddrV4::new(Ipv4Addr::LOCALHOST, self.port).into();
+        let mut wake = self.address;
+        if wake.ip().is_unspecified() {
+            wake.set_ip(Ipv4Addr::LOCALHOST);
+        }
+        let wake = wake.into();
         if worker.is_finished() || TcpStream::connect_timeout(&wake, SOCKET_TIMEOUT).is_ok() {
             let _ = worker.join();
         }
@@ -95,6 +117,7 @@ fn listen(
     events: SyncSender<SessionEvent>,
     stop: Receiver<()>,
     camera: Arc<Mutex<CameraView>>,
+    capture: CaptureSource,
 ) {
     while stop.try_recv() == Err(TryRecvError::Empty) {
         match listener.accept() {
@@ -102,7 +125,8 @@ fn listen(
                 if stop.try_recv() != Err(TryRecvError::Empty) {
                     break;
                 }
-                let _ = Session::new(stream, &stop, Arc::clone(&camera)).run(peer, &events);
+                let _ =
+                    Session::new(stream, &stop, Arc::clone(&camera), capture).run(peer, &events);
                 let _ = events.send(SessionEvent::Waiting);
             }
             Err(error)
@@ -131,7 +155,12 @@ struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
-    fn new(stream: TcpStream, stop: &'a Receiver<()>, camera: Arc<Mutex<CameraView>>) -> Self {
+    fn new(
+        stream: TcpStream,
+        stop: &'a Receiver<()>,
+        camera: Arc<Mutex<CameraView>>,
+        capture: CaptureSource,
+    ) -> Self {
         let now = Instant::now();
         Self {
             stream,
@@ -140,7 +169,7 @@ impl<'a> Session<'a> {
             deadline: now + FRAME_TIMEOUT,
             next_ping: None,
             outstanding_ping: None,
-            media: StreamControl::new(camera),
+            media: StreamControl::new(camera, capture, now),
         }
     }
 
@@ -158,7 +187,8 @@ impl<'a> Session<'a> {
         let now = Instant::now();
         self.deadline = now + FRAME_TIMEOUT;
         self.next_ping = Some(now + PING_INTERVAL);
-        self.media.start(&mut self.stream)?;
+        self.media
+            .start(&mut self.stream, Direction::AndroidCamera)?;
         let _ = events.send(SessionEvent::Paired(peer));
 
         while let Some(message) = read_frame(&mut self)? {

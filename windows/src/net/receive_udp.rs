@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::time::{Duration, Instant};
 
-use super::receive_stats::ReceiveStats;
+use super::media_stats::MediaStats;
 use crate::protocol::media::{PATH_OPEN, decode_datagram};
 
 const HELLO_INTERVAL: Duration = Duration::from_millis(250);
@@ -24,7 +24,7 @@ pub(super) fn receive(
     peer: SocketAddr,
     started: Instant,
     packets: SyncSender<Input>,
-    stats: &ReceiveStats,
+    stats: &MediaStats,
     stopped: &AtomicBool,
 ) -> io::Result<()> {
     socket.set_read_timeout(Some(POLL))?;
@@ -75,7 +75,7 @@ pub(super) fn receive(
         if address != peer || bytes == PATH_OPEN {
             continue;
         }
-        stats.received(len);
+        stats.datagram(len);
         if decode_datagram(bytes).is_err() {
             continue;
         }

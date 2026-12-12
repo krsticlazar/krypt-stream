@@ -8,7 +8,7 @@ use crate::{protocol::control::Stats, video::RgbaFrame};
 
 const SECOND: Duration = Duration::from_secs(1);
 
-pub(super) struct ReceiveStats(Mutex<Buckets>);
+pub(super) struct MediaStats(Mutex<Buckets>);
 
 struct Buckets {
     deadline: Instant,
@@ -16,7 +16,7 @@ struct Buckets {
     complete: VecDeque<Stats>,
 }
 
-impl ReceiveStats {
+impl MediaStats {
     pub(super) fn new(started: Instant) -> Self {
         Self(Mutex::new(Buckets {
             deadline: started + SECOND,
@@ -31,7 +31,7 @@ impl ReceiveStats {
         }))
     }
 
-    pub(super) fn received(&self, len: usize) {
+    pub(super) fn datagram(&self, len: usize) {
         self.update(|stats| stats.udp_bytes = stats.udp_bytes.saturating_add(len as u32));
     }
 
@@ -41,10 +41,14 @@ impl ReceiveStats {
     }
 
     pub(super) fn decoded(&self, frame: &RgbaFrame) {
-        self.update(|stats| (stats.width, stats.height) = (frame.width, frame.height));
+        self.dimensions(frame.width, frame.height);
     }
 
-    pub(super) fn displayed(&self) {
+    pub(super) fn dimensions(&self, width: u16, height: u16) {
+        self.update(|stats| (stats.width, stats.height) = (width, height));
+    }
+
+    pub(super) fn completed_frame(&self) {
         self.update(|stats| stats.frames = stats.frames.saturating_add(1));
     }
 

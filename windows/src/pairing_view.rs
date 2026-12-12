@@ -56,6 +56,7 @@ impl PairingView {
                     SessionEvent::Waiting => {
                         self.peer = None;
                         self.rtt = None;
+                        self.camera = CameraView::default();
                         self.next_refresh = Instant::now();
                     }
                     SessionEvent::ListenerError(error) => self.listener_error = Some(error),

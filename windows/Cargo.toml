@@ -23,7 +23,7 @@ nasm-rs = "0.3.2"
 # Use the Windows IP Helper API for physical adapter discovery and route metrics.
 windows-sys = { version = "0.61.2", features = ["Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
 
-[dev-dependencies]
+# Capture the primary monitor with WGC or DXGI Desktop Duplication.
 windows-capture = "2.0.1"
 
 [profile.release]
