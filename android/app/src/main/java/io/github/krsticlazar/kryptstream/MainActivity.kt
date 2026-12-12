@@ -1,4 +1,4 @@
-// Opens the app's single Compose screen and displays the KryptStream name.
+// Connects the Compose pairing screen and QR scanner to the JVM session worker.
 package io.github.krsticlazar.kryptstream
 
 import android.os.Bundle
@@ -6,19 +6,44 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import com.google.zxing.client.android.Intents
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import io.github.krsticlazar.kryptstream.net.AndroidSession
+import io.github.krsticlazar.kryptstream.net.SessionEvent
+import io.github.krsticlazar.kryptstream.protocol.QrPayload
+import io.github.krsticlazar.kryptstream.protocol.parseManualAddress
+import java.net.InetSocketAddress
 
 class MainActivity : ComponentActivity() {
+    private var session by mutableStateOf<AndroidSession?>(null)
+    private var peer by mutableStateOf<InetSocketAddress?>(null)
+    private var rttUs by mutableStateOf<Long?>(null)
+    private var status by mutableStateOf("")
+    private var error by mutableStateOf(false)
+
+    private val scanner = registerForActivityResult(ScanContract()) { result ->
+        val contents = result.contents
+        if (contents != null) {
+            connectFrom {
+                val qr = QrPayload.decode(contents)
+                qr.addresses.map { InetSocketAddress(it, qr.port) }
+            }
+        } else if (result.originalIntent?.getBooleanExtra(Intents.Scan.MISSING_CAMERA_PERMISSION, false) == true) {
+            showStatus(getString(R.string.camera_permission_needed), isError = true)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -26,17 +51,70 @@ class MainActivity : ComponentActivity() {
             val colors = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()
             MaterialTheme(colorScheme = colors) {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    Box(
+                    PairingScreen(
                         modifier = Modifier.fillMaxSize().padding(innerPadding),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.headlineMedium,
-                        )
-                    }
+                        connecting = session != null && peer == null,
+                        peer = peer,
+                        rttUs = rttUs,
+                        status = status,
+                        error = error,
+                        onScan = ::scan,
+                        onConnect = { input -> connectFrom { listOf(parseManualAddress(input)) } },
+                        onDisconnect = { session?.disconnect() },
+                    )
                 }
             }
         }
+    }
+
+    private fun scan() {
+        showStatus("")
+        scanner.launch(
+            ScanOptions()
+                .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                .setPrompt(getString(R.string.scan_prompt))
+                .setBeepEnabled(false),
+        )
+    }
+
+    private fun connectFrom(parse: () -> List<InetSocketAddress>) {
+        if (session != null) return
+        val candidates = try {
+            parse()
+        } catch (invalid: IllegalArgumentException) {
+            showStatus(invalid.message ?: getString(R.string.invalid_address), isError = true)
+            return
+        }
+        showStatus("")
+        session = AndroidSession.start(candidates) { event ->
+            runOnUiThread { if (!isDestroyed) handleEvent(event) }
+        }
+    }
+
+    private fun handleEvent(event: SessionEvent) {
+        when (event) {
+            is SessionEvent.Paired -> peer = event.peer
+            is SessionEvent.RoundTrip -> rttUs = event.microseconds
+            else -> {
+                session = null
+                peer = null
+                rttUs = null
+                when (event) {
+                    SessionEvent.PeerClosed -> showStatus(getString(R.string.peer_closed))
+                    is SessionEvent.Failed -> showStatus(event.reason, isError = true)
+                    else -> showStatus("")
+                }
+            }
+        }
+    }
+
+    private fun showStatus(message: String, isError: Boolean = false) {
+        status = message
+        error = isError
+    }
+
+    override fun onDestroy() {
+        session?.disconnect()
+        super.onDestroy()
     }
 }

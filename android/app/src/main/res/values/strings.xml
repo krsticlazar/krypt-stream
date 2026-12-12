@@ -1,5 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Shares the app name between the launcher and the Compose screen. -->
+<!-- Provides pairing and connection labels for the Android UI. -->
 <resources>
     <string name="app_name">KryptStream</string>
+    <string name="scan_qr">Scan Windows QR code</string>
+    <string name="scan_prompt">Point the camera at the KryptStream QR code.</string>
+    <string name="camera_permission_needed">Allow camera access to scan, or enter the Windows address.</string>
+    <string name="manual_address">Windows IPv4 address and port</string>
+    <string name="address_example">192.168.1.10:5000</string>
+    <string name="invalid_address">Invalid pairing address.</string>
+    <string name="connect">Connect</string>
+    <string name="connecting">Connecting to Windows…</string>
+    <string name="connected_peer">Connected to %1$s:%2$d</string>
+    <string name="rtt_pending">Measuring network RTT…</string>
+    <string name="rtt_ms">Network RTT: %1$.3f ms</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="peer_closed">Windows closed the session.</string>
 </resources>
