@@ -1,6 +1,6 @@
 //! Reads Windows IPv4 addresses and default routes to order the pairing candidates.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::net::Ipv4Addr;
 use std::ptr;
@@ -8,8 +8,9 @@ use std::ptr;
 use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_NO_DATA, ERROR_NOT_FOUND};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     FreeMibTable, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
-    GetAdaptersAddresses, GetIfEntry2, GetIpForwardTable2, IF_TYPE_PPP, IF_TYPE_SOFTWARE_LOOPBACK,
-    IF_TYPE_TUNNEL, IP_ADAPTER_ADDRESSES_LH, MIB_IF_ROW2, MIB_IPFORWARD_ROW2, MIB_IPFORWARD_TABLE2,
+    GetAdaptersAddresses, GetIfEntry2, GetIpForwardTable2, IF_TYPE_IEEE80211, IF_TYPE_PPP,
+    IF_TYPE_SOFTWARE_LOOPBACK, IF_TYPE_TUNNEL, IP_ADAPTER_ADDRESSES_LH, MIB_IF_ROW2,
+    MIB_IPFORWARD_ROW2, MIB_IPFORWARD_TABLE2,
 };
 use windows_sys::Win32::NetworkManagement::Ndis::{IfOperStatusUp, TUNNEL_TYPE_NONE};
 use windows_sys::Win32::Networking::WinSock::{
@@ -17,6 +18,18 @@ use windows_sys::Win32::Networking::WinSock::{
 };
 
 use crate::protocol::pairing::is_pairing_address;
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum AdapterKind {
+    Hardware,
+    VirtualWifi,
+}
+
+struct Candidate {
+    address: Ipv4Addr,
+    kind: AdapterKind,
+    metric: Option<u64>,
+}
 
 pub fn pairing_addresses() -> io::Result<Vec<Ipv4Addr>> {
     let mut bytes = 15 * 1024;
@@ -52,9 +65,9 @@ pub fn pairing_addresses() -> io::Result<Vec<Ipv4Addr>> {
     // The successful call populated the lists, and buffer stays alive during traversal.
     while let Some(adapter) = unsafe { next.as_ref() } {
         next = adapter.Next;
-        if !eligible_adapter(adapter)? {
+        let Some(kind) = pairing_adapter(adapter)? else {
             continue;
-        }
+        };
         let index = unsafe { adapter.Anonymous1.Anonymous.IfIndex };
         let metric = routes
             .get(&index)
@@ -74,7 +87,11 @@ pub fn pairing_addresses() -> io::Result<Vec<Ipv4Addr>> {
                 // IPv4 octets are already in network byte order in memory.
                 let ip = Ipv4Addr::from(unsafe { address.sin_addr.S_un.S_addr }.to_ne_bytes());
                 if is_pairing_address(ip) {
-                    candidates.push((ip, metric));
+                    candidates.push(Candidate {
+                        address: ip,
+                        kind,
+                        metric,
+                    });
                 }
             }
         }
@@ -82,23 +99,42 @@ pub fn pairing_addresses() -> io::Result<Vec<Ipv4Addr>> {
     Ok(order_candidates(candidates))
 }
 
-fn eligible_adapter(adapter: &IP_ADAPTER_ADDRESSES_LH) -> io::Result<bool> {
-    if adapter.OperStatus != IfOperStatusUp
-        || adapter.TunnelType != TUNNEL_TYPE_NONE
-        || [IF_TYPE_SOFTWARE_LOOPBACK, IF_TYPE_TUNNEL, IF_TYPE_PPP].contains(&adapter.IfType)
-    {
-        return Ok(false);
+fn pairing_adapter(adapter: &IP_ADAPTER_ADDRESSES_LH) -> io::Result<Option<AdapterKind>> {
+    if adapter.OperStatus != IfOperStatusUp {
+        return Ok(None);
     }
     let mut row = MIB_IF_ROW2 {
         InterfaceLuid: adapter.Luid,
         ..Default::default()
     };
     let status = unsafe { GetIfEntry2(&mut row) };
+    if status == ERROR_NOT_FOUND {
+        // The interface can disappear between the two Windows API calls.
+        return Ok(None);
+    }
     if status != 0 {
         return Err(io::Error::from_raw_os_error(status as i32));
     }
+    Ok(eligible_adapter(&row))
+}
+
+fn eligible_adapter(row: &MIB_IF_ROW2) -> Option<AdapterKind> {
+    if row.OperStatus != IfOperStatusUp
+        || row.TunnelType != TUNNEL_TYPE_NONE
+        || [IF_TYPE_SOFTWARE_LOOPBACK, IF_TYPE_TUNNEL, IF_TYPE_PPP].contains(&row.Type)
+    {
+        return None;
+    }
+
     // HardwareInterface is bit 0 of the Windows interface flags.
-    Ok(row.InterfaceAndOperStatusFlags._bitfield & 1 != 0)
+    if row.InterfaceAndOperStatusFlags._bitfield & 1 != 0 {
+        Some(AdapterKind::Hardware)
+    } else if row.Type == IF_TYPE_IEEE80211 {
+        // Windows Mobile Hotspot uses a Wi-Fi Direct virtual adapter.
+        Some(AdapterKind::VirtualWifi)
+    } else {
+        None
+    }
 }
 
 fn default_route_metrics() -> io::Result<BTreeMap<u32, u32>> {
@@ -129,42 +165,103 @@ fn default_route_metrics() -> io::Result<BTreeMap<u32, u32>> {
     Ok(metrics)
 }
 
-fn order_candidates(candidates: Vec<(Ipv4Addr, Option<u64>)>) -> Vec<Ipv4Addr> {
+fn order_candidates(mut candidates: Vec<Candidate>) -> Vec<Ipv4Addr> {
     let preferred = candidates
         .iter()
-        .filter_map(|&(address, metric)| metric.map(|metric| (metric, address)))
+        .filter(|candidate| candidate.kind == AdapterKind::Hardware)
+        .filter_map(|candidate| candidate.metric.map(|metric| (metric, candidate.address)))
         .min()
         .map(|(_, address)| address);
-    let mut addresses: Vec<_> = candidates.into_iter().map(|(address, _)| address).collect();
-    addresses.sort_unstable();
-    addresses.dedup();
-    if let Some(preferred) = preferred {
-        let index = addresses.binary_search(&preferred).unwrap();
-        addresses[..=index].rotate_right(1);
-    }
-    addresses
+    candidates.sort_unstable_by_key(|candidate| {
+        (
+            candidate.kind,
+            Some(candidate.address) != preferred,
+            candidate.address,
+        )
+    });
+    let mut seen = HashSet::new();
+    candidates
+        .into_iter()
+        .map(|candidate| candidate.address)
+        .filter(|&address| seen.insert(address))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        IF_TYPE_ETHERNET_CSMACD, IF_TYPE_PROP_VIRTUAL,
+    };
+    use windows_sys::Win32::NetworkManagement::Ndis::{IfOperStatusDown, TUNNEL_TYPE_DIRECT};
 
     #[test]
-    fn prefers_lowest_metric_and_address_then_sorts_remaining_addresses() {
+    fn accepts_hardware_and_virtual_wifi_on_active_lan_interfaces() {
+        let mut row = MIB_IF_ROW2 {
+            Type: IF_TYPE_IEEE80211,
+            OperStatus: IfOperStatusUp,
+            TunnelType: TUNNEL_TYPE_NONE,
+            ..Default::default()
+        };
+        assert_eq!(eligible_adapter(&row), Some(AdapterKind::VirtualWifi));
+
+        row.OperStatus = IfOperStatusDown;
+        assert_eq!(eligible_adapter(&row), None);
+        row.OperStatus = IfOperStatusUp;
+        row.TunnelType = TUNNEL_TYPE_DIRECT;
+        assert_eq!(eligible_adapter(&row), None);
+        row.TunnelType = TUNNEL_TYPE_NONE;
+
+        for interface_type in [IF_TYPE_ETHERNET_CSMACD, IF_TYPE_PROP_VIRTUAL] {
+            row.Type = interface_type;
+            assert_eq!(eligible_adapter(&row), None);
+        }
+        row.InterfaceAndOperStatusFlags._bitfield = 1;
+        row.Type = IF_TYPE_ETHERNET_CSMACD;
+        assert_eq!(eligible_adapter(&row), Some(AdapterKind::Hardware));
+        row.Type = IF_TYPE_IEEE80211;
+        assert_eq!(eligible_adapter(&row), Some(AdapterKind::Hardware));
+        for interface_type in [IF_TYPE_SOFTWARE_LOOPBACK, IF_TYPE_TUNNEL, IF_TYPE_PPP] {
+            row.Type = interface_type;
+            assert_eq!(eligible_adapter(&row), None);
+        }
+    }
+
+    #[test]
+    fn orders_virtual_wifi_after_hardware_and_preserves_default_route_preference() {
         let a = Ipv4Addr::new(10, 0, 0, 2);
         let b = Ipv4Addr::new(10, 0, 0, 10);
         let c = Ipv4Addr::new(192, 168, 0, 5);
         let d = Ipv4Addr::new(192, 168, 0, 10);
+        let hotspot = Ipv4Addr::new(10, 0, 0, 1);
+        let hardware = |address, metric| Candidate {
+            address,
+            kind: AdapterKind::Hardware,
+            metric,
+        };
+        let virtual_wifi = |address, metric| Candidate {
+            address,
+            kind: AdapterKind::VirtualWifi,
+            metric,
+        };
         assert_eq!(
             order_candidates(vec![
-                (d, Some(10)),
-                (b, Some(20)),
-                (c, Some(10)),
-                (a, None),
-                (c, None)
+                hardware(d, Some(10)),
+                hardware(b, Some(20)),
+                hardware(c, Some(10)),
+                hardware(a, None),
+                virtual_wifi(a, None),
+                virtual_wifi(hotspot, Some(1)),
             ]),
-            [c, a, b, d]
+            [c, a, b, d, hotspot]
         );
-        assert_eq!(order_candidates(vec![(b, None), (a, None)]), [a, b]);
+        assert_eq!(
+            order_candidates(vec![hardware(b, None), hardware(a, None)]),
+            [a, b]
+        );
+        assert_eq!(
+            order_candidates(vec![virtual_wifi(hotspot, None)]),
+            [hotspot]
+        );
     }
 }

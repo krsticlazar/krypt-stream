@@ -35,12 +35,10 @@ fn check_rgba(frame: &RgbaFrame) {
         frame.pixels.len(),
         usize::from(frame.width) * usize::from(frame.height) * 4
     );
-    assert!(frame.pixels.chunks_exact(4).all(|pixel| pixel[3] == 255));
+    let (pixels, _) = frame.pixels.as_chunks::<4>();
+    assert!(pixels.iter().all(|pixel| pixel[3] == 255));
     assert!(
-        frame
-            .pixels
-            .chunks_exact(4)
-            .any(|pixel| pixel[..3] != [0; 3]),
+        pixels.iter().any(|pixel| pixel[..3] != [0; 3]),
         "the recorded picture should contain visible color"
     );
 }

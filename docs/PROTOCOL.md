@@ -26,8 +26,10 @@ square brackets mark repetition. There is at least one address. Each IPv4
 address has four decimal octets in 0–255. The first octet is in 1–223 and is
 different from 127. Port is a decimal integer in 1–65535. Use no leading
 zeros except for the octet `0`. Reject duplicate addresses, whitespace, escapes,
-extra characters and any other version. Windows excludes addresses on virtual
-adapters, including Hyper-V, WSL and VPN adapters. List the lowest candidate
+extra characters and any other version. Windows applies the ordering below to
+hardware addresses, then appends non-hardware IEEE 802.11 addresses (such as
+Wi-Fi Direct) in ascending numeric order and excludes other virtual adapters,
+including Hyper-V, WSL and VPN adapters. List the lowest candidate
 IPv4 address on an eligible adapter with the lowest effective IPv4 default-route
 metric first. If routes tie, use the lowest candidate address among them.
 List the remaining candidates in ascending numeric order. If no eligible

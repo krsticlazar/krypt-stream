@@ -49,7 +49,7 @@ fn benchmark(width: usize, height: usize, frames: u32) -> Result<(), Box<dyn Err
             let offset = (index as usize * 7 + row / 2) % width;
             for (column, pixel) in line.iter_mut().enumerate() {
                 let band = (column + offset) / 48 + row / 32;
-                *pixel = if band % 2 == 0 { 48 } else { 192 };
+                *pixel = if band.is_multiple_of(2) { 48 } else { 192 };
             }
         }
         let source = YUVSlices::new(

@@ -112,24 +112,21 @@ impl StreamControl {
 
     pub(super) fn tick(&mut self, tcp: &mut TcpStream) -> io::Result<()> {
         self.check_deadline()?;
-        match &self.state {
-            State::Receiving(camera) => {
-                if camera.failed() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::ConnectionAborted,
-                        "camera receive pipeline stopped",
-                    ));
-                }
-                if camera.request_due() {
-                    write_frame(tcp, Message::KeyframeRequest)?;
-                    camera.request_sent();
-                }
-                while let Some(stats) = camera.stats.next_complete() {
-                    write_frame(tcp, Message::Stats(stats))?;
-                    self.view.lock().unwrap().snapshot.received = Some(stats);
-                }
+        if let State::Receiving(camera) = &self.state {
+            if camera.failed() {
+                return Err(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "camera receive pipeline stopped",
+                ));
             }
-            _ => {}
+            if camera.request_due() {
+                write_frame(tcp, Message::KeyframeRequest)?;
+                camera.request_sent();
+            }
+            while let Some(stats) = camera.stats.next_complete() {
+                write_frame(tcp, Message::Stats(stats))?;
+                self.view.lock().unwrap().snapshot.received = Some(stats);
+            }
         }
 
         let toggle = std::mem::take(&mut self.view.lock().unwrap().toggle_requested);
