@@ -6,12 +6,16 @@ plugins {
 
 android {
     namespace = "io.github.krsticlazar.kryptstream"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "io.github.krsticlazar.kryptstream"
         minSdk = 33
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
     }
@@ -28,8 +32,7 @@ android {
 
 dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
-    // Compose 1.12 and later require compileSdk 37.
-    implementation(platform("androidx.compose:compose-bom:2026.06.01"))
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.material3:material3")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     testImplementation("junit:junit:4.13.2")
