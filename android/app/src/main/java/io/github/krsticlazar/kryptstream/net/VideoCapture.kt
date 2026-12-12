@@ -11,7 +11,7 @@ internal interface VideoCapture : AutoCloseable {
 
 internal interface CaptureOutput {
     fun size(width: Int, height: Int)
-    // Camera2 uses the monotonic clock for direct MediaCodec output surfaces.
+    // The encoder reports presentation times on the capture clock.
     fun picture(picture: AvcPicture, presentationUs: Long)
     fun dropped()
     fun failed(error: Exception)

@@ -60,6 +60,7 @@ internal class CameraSender(
             return
         }
         if (!pathOpen && receiveOpening(endpoint)) {
+            socket.configureBlocking(true)
             pathOpen = true
             capture = try {
                 factory(this)
@@ -110,34 +111,46 @@ internal class CameraSender(
     }
 
     override fun picture(picture: AvcPicture, presentationUs: Long) {
-        synchronized(lock) {
-            if (closed || failure != null) return
-            if (waitingForIdr && !picture.isIdr) {
-                stats!!.drop(System.nanoTime())
-                return
-            }
-            try {
-                val (counter, timestamp) = sequence.select(presentationUs)
+        try {
+            val (counter, timestamp) = synchronized(lock) {
+                if (closed || failure != null) return
+                if (waitingForIdr && !picture.isIdr) {
+                    stats!!.drop(System.nanoTime())
+                    return
+                }
+                val selection = sequence.select(presentationUs)
                 if (picture.bytes.size !in 1..MAX_FRAME_SIZE) {
                     dropPicture()
                     return
                 }
-                val endpoint = checkNotNull(peer)
-                for (packet in fragmentFrame(picture.bytes, counter, timestamp, picture.isIdr)) {
-                    if (socket.send(ByteBuffer.wrap(packet), endpoint) != packet.size) {
-                        dropPicture()
-                        return
-                    }
+                selection
+            }
+            val endpoint = checkNotNull(peer)
+            // Leave the lock free so control can close the socket during a blocking send.
+            for (packet in fragmentFrame(picture.bytes, counter, timestamp, picture.isIdr)) {
+                if (socket.send(ByteBuffer.wrap(packet), endpoint) != packet.size) {
+                    dropped()
+                    return
+                }
+                synchronized(lock) {
+                    if (closed) return
                     stats!!.sent(System.nanoTime(), packet.size)
                 }
+            }
+            synchronized(lock) {
+                if (closed) return
                 stats!!.frame(System.nanoTime())
                 if (picture.isIdr) {
                     waitingForIdr = false
                     pendingIdr = false
                 }
-            } catch (error: IOException) {
-                dropPicture()
-                failure = error
+            }
+        } catch (error: IOException) {
+            synchronized(lock) {
+                if (!closed) {
+                    dropPicture()
+                    if (failure == null) failure = error
+                }
             }
         }
     }

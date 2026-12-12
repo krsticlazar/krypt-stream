@@ -12,12 +12,11 @@ import java.nio.channels.DatagramChannel
 internal class CameraStreamControl(
     private val localAddress: InetAddress,
     private val remoteAddress: InetAddress,
-    originNs: Long,
     private val factory: CaptureFactory,
     private val send: (ControlMessage) -> Unit,
 ) : AutoCloseable {
     private val usedPorts = mutableSetOf<Int>()
-    private val sequence = FrameSequence(originNs)
+    private val sequence = FrameSequence()
     private var sender: CameraSender? = null
 
     fun handle(message: ControlMessage) {

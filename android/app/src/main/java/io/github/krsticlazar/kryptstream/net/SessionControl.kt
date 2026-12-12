@@ -69,7 +69,7 @@ internal class SessionControl(private val socket: Socket, private val disconnect
         nextPing = now + PING_INTERVAL_NS
         if (disconnectRequested()) return
         onEvent(SessionEvent.Paired(peer))
-        CameraStreamControl(socket.localAddress, peer.address, origin, factory, ::send).use { streamControl ->
+        CameraStreamControl(socket.localAddress, peer.address, factory, ::send).use { streamControl ->
             streams = streamControl
             socket.soTimeout = 20
             runMessages(streamControl, onEvent)
