@@ -6,6 +6,7 @@ import io.github.krsticlazar.kryptstream.net.DecodeEvent
 import io.github.krsticlazar.kryptstream.net.ScreenDecoder
 import io.github.krsticlazar.kryptstream.net.ScreenTarget
 import io.github.krsticlazar.kryptstream.net.SessionEvent
+import io.github.krsticlazar.kryptstream.net.StreamControl
 import io.github.krsticlazar.kryptstream.net.VideoCapture
 import io.github.krsticlazar.kryptstream.net.fragmentFrame
 import io.github.krsticlazar.kryptstream.net.readControlFrame
@@ -33,6 +34,38 @@ class ScreenReceiverSessionTest {
     private val idr = wireVectors().single { it.name == "idr_frame" }.bytes
     private val camera = ControlMessage.StartStream(Direction.ANDROID_CAMERA)
     private val screen = ControlMessage.StartStream(Direction.WINDOWS_SCREEN)
+
+    @Test
+    fun receivesLargeIdrBurstAndSubmitsFollowingPictureBeforeIdrOutput() {
+        val decoder = FakeDecoder().apply { outputReady = false }
+        val target = ScreenTarget()
+        val messages = mutableListOf<ControlMessage>()
+        target.attach { decoder }.use {
+            udp().use { windows ->
+                StreamControl(local, local, { error("Unexpected camera start") }, target, messages::add, {}).use { control ->
+                    control.handle(screen)
+                    val port = (messages.single() as ControlMessage.UdpPort).port.toInt()
+                    control.handle(ControlMessage.UdpPort(windows.localPort.toUShort()))
+                    windows.assertOpener(port)
+
+                    // Append an AVC filler NAL to make an IDR burst well above 64 KiB.
+                    val largeIdr = idr + byteArrayOf(0, 0, 0, 1, 0x0c) +
+                        ByteArray(128 * 1024) { 0xff.toByte() } + byteArrayOf(0x80.toByte())
+                    fragmentFrame(largeIdr, 0u, 0u, true).forEach { windows.send(port, it) }
+                    // Queue the entire burst before letting the receiver drain it.
+                    repeat(2) { control.poll(null) }
+                    assertEquals("The full IDR must survive the burst", listOf(1L), decoder.pictures.toList())
+
+                    val nonIdr = byteArrayOf(0, 0, 0, 1, 0x41, 0x7f)
+                    fragmentFrame(nonIdr, 1u, 1u, false).forEach { windows.send(port, it) }
+                    control.poll(null)
+                    assertEquals("The next picture must queue before IDR output", listOf(1L, 2L), decoder.pictures.toList())
+                    decoder.outputReady = true
+                    control.poll(null)
+                }
+            }
+        }
+    }
 
     @Test
     fun switchesInBothDirectionsAndRecoversAfterLossAndSurfaceRecreation() {
@@ -183,6 +216,7 @@ class ScreenReceiverSessionTest {
     private class FakeDecoder : ScreenDecoder {
         val pictures = LinkedBlockingQueue<Long>()
         val closed = AtomicBoolean()
+        var outputReady = true
         private val events = LinkedBlockingQueue<DecodeEvent>()
 
         override fun submit(bytes: ByteArray, token: Long): Boolean {
@@ -192,7 +226,8 @@ class ScreenReceiverSessionTest {
             return true
         }
 
-        override fun takeEvents(): List<DecodeEvent> = mutableListOf<DecodeEvent>().also { events.drainTo(it) }
+        override fun takeEvents(): List<DecodeEvent> =
+            if (outputReady) mutableListOf<DecodeEvent>().also { events.drainTo(it) } else emptyList()
         override fun close() = closed.set(true)
     }
 }

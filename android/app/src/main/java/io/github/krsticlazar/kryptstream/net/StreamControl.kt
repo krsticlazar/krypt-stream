@@ -7,7 +7,10 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
+import java.net.StandardSocketOptions
 import java.nio.channels.DatagramChannel
+
+private const val SCREEN_RECEIVE_BUFFER_BYTES = 4 * 1024 * 1024
 
 internal class StreamControl(
     private val localAddress: InetAddress,
@@ -28,7 +31,7 @@ internal class StreamControl(
             is ControlMessage.StartStream -> {
                 if (current != null) unexpected()
                 val deadline = System.nanoTime() + CONTROL_TIMEOUT_MS * 1_000_000L
-                val socket = bind(deadline)
+                val socket = bind(deadline, message.direction)
                 val started = when (message.direction) {
                     Direction.ANDROID_CAMERA -> CameraSender(socket, sequence, factory, deadline)
                     Direction.WINDOWS_SCREEN -> ScreenReceiver(socket, target, deadline)
@@ -75,11 +78,14 @@ internal class StreamControl(
         stream = null
     }
 
-    private fun bind(deadline: Long): DatagramChannel {
+    private fun bind(deadline: Long, direction: Direction): DatagramChannel {
         while (System.nanoTime() - deadline < 0) {
             val socket = DatagramChannel.open()
             try {
                 socket.configureBlocking(false)
+                if (direction == Direction.WINDOWS_SCREEN) {
+                    socket.setOption(StandardSocketOptions.SO_RCVBUF, SCREEN_RECEIVE_BUFFER_BYTES)
+                }
                 socket.bind(InetSocketAddress(localAddress, 0))
                 val port = (socket.localAddress as InetSocketAddress).port
                 if (usedPorts.add(port)) return socket

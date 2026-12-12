@@ -41,7 +41,8 @@ internal class ScreenPlayback(
 
     fun picture(frame: ReassemblyEvent.Completed, now: Long) {
         poll(now)
-        if (waitingForIdr && (!frame.isIdr || pending.isNotEmpty())) {
+        // A submitted IDR can be followed by dependent pictures while output is pending.
+        if (waitingForIdr && pending.isEmpty() && !frame.isIdr) {
             stats.drop(now)
             return
         }

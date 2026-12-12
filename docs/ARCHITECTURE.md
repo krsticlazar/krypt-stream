@@ -23,7 +23,8 @@ Windows screen → capture → screen conversion/encode → UDP → ScreenReceiv
 
 - `android/app/src/main/java/io/github/krsticlazar/kryptstream/MainActivity.kt` connects the pairing screen to the session and requests camera permission when needed.
 - `PairingScreen.kt` shows QR scanning and manual address entry before pairing, then the received screen and direction-switch button.
-- `net/AndroidSession.kt` connects to the Windows listener and runs the control session; `net/SessionControl.kt` handles stream setup and control messages.
+- `net/AndroidSession.kt` connects to the Windows listener, and `net/SessionControl.kt` runs the TCP control session and heartbeat.
+- `net/StreamControl.kt` handles stream setup and teardown, binds media sockets, and relays direction requests.
 - For Android camera video, `video/CameraEncoderCapture.kt` supplies camera frames to the encoder, `video/AvcSurfaceEncoder.kt` encodes H.264, and `net/CameraSender.kt` sends the encoded frames over UDP.
 - For Windows screen video, `net/ScreenReceiver.kt` receives and reassembles UDP frames, `net/ScreenPlayback.kt` feeds them to `video/AvcSurfaceDecoder.kt`, and `video/ScreenVideo.kt` displays them.
 - `net/Fragmentation.kt` and `net/Reassembler.kt` split and rebuild video frames. `protocol/` defines pairing, control messages, media headers and H.264 access-unit handling.
