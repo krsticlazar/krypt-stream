@@ -3,10 +3,15 @@
 use std::collections::HashSet;
 use std::io;
 use std::net::{SocketAddr, TcpStream, UdpSocket};
+use std::os::windows::io::AsRawSocket;
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use windows_sys::Win32::Networking::WinSock::{
+    SO_RCVBUF, SOCKET_ERROR, SOL_SOCKET, WSAGetLastError, setsockopt,
+};
 
 use super::{
     camera::Camera, capture::CaptureSource, framing::write_frame, media_stats::MediaStats,
@@ -16,6 +21,7 @@ use crate::protocol::control::{Direction, Message, Stats};
 use crate::video::RgbaFrame;
 
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(5);
+const CAMERA_RECEIVE_BUFFER_BYTES: i32 = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CameraStatus {
@@ -132,6 +138,9 @@ impl StreamControl {
             let socket = UdpSocket::bind((ip, 0))?;
             let port = socket.local_addr()?.port();
             if self.used_ports.insert(port) {
+                if direction == Direction::AndroidCamera {
+                    set_camera_receive_buffer(&socket)?;
+                }
                 write_frame(tcp, Message::UdpPort(port))?;
                 self.state = State::Starting {
                     direction,
@@ -182,7 +191,11 @@ impl StreamControl {
 
     pub(super) fn handle(&mut self, tcp: &mut TcpStream, message: Message) -> io::Result<()> {
         match (&self.state, message) {
-            (_, Message::StartStream(direction)) => self.change_direction(tcp, Some(direction)),
+            // Until authenticated pairing, only a local action may start screen sharing.
+            (_, Message::StartStream(Direction::WindowsScreen)) => Ok(()),
+            (_, Message::StartStream(Direction::AndroidCamera)) => {
+                self.change_direction(tcp, Some(Direction::AndroidCamera))
+            }
             (State::Starting { .. }, Message::UdpPort(port)) => self.connect_udp(tcp, port),
             (State::Stopping { next, .. }, Message::StopStream) => {
                 let next = *next;
@@ -300,6 +313,24 @@ fn exchange_timeout() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, "stream control exchange timed out")
 }
 
+fn set_camera_receive_buffer(socket: &UdpSocket) -> io::Result<()> {
+    let bytes = CAMERA_RECEIVE_BUFFER_BYTES;
+    // SAFETY: The socket is live and Winsock reads one i32 from the supplied pointer.
+    unsafe {
+        if setsockopt(
+            socket.as_raw_socket() as usize,
+            SOL_SOCKET,
+            SO_RCVBUF,
+            std::ptr::from_ref(&bytes).cast(),
+            size_of::<i32>() as i32,
+        ) == SOCKET_ERROR
+        {
+            return Err(io::Error::from_raw_os_error(WSAGetLastError()));
+        }
+    }
+    Ok(())
+}
+
 fn discard_queued_udp(socket: &UdpSocket, deadline: Instant) -> io::Result<()> {
     // Anything already queued may predate the exchange. Receivers retry the opener.
     let mut bytes = vec![0; 65_536];
@@ -315,4 +346,33 @@ fn discard_queued_udp(socket: &UdpSocket, deadline: Instant) -> io::Result<()> {
         }
     }
     Err(exchange_timeout())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use super::*;
+
+    #[test]
+    fn camera_receive_buffer_queues_a_large_udp_burst() {
+        let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        set_camera_receive_buffer(&receiver).unwrap();
+        receiver
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let destination = receiver.local_addr().unwrap();
+
+        // Queue an IDR-sized burst of 150 KiB before starting to drain the socket.
+        for index in 0..128 {
+            sender.send_to(&[index; 1200], destination).unwrap();
+        }
+        let mut seen = HashSet::new();
+        for _ in 0..128 {
+            let mut packet = [0; 1200];
+            assert_eq!(receiver.recv(&mut packet).unwrap(), packet.len());
+            assert!(packet[0] < 128 && seen.insert(packet[0]));
+        }
+    }
 }

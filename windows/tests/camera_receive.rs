@@ -86,6 +86,12 @@ fn fake_phone_opens_udp_displays_an_idr_and_restarts_in_the_same_session() {
     assert!(!server.display_camera_frame(|_| panic!("frame from unagreed endpoint")));
     assert_eq!(next_message(&mut phone), Message::KeyframeRequest);
 
+    // A legacy phone can request screen sharing while the camera is active.
+    write_frame(&mut phone, Message::StartStream(Direction::WindowsScreen)).unwrap();
+    write_frame(&mut phone, Message::Ping(42)).unwrap();
+    assert_eq!(next_message(&mut phone), Message::Pong(42));
+    assert_eq!(server.camera_snapshot().status, CameraStatus::Receiving);
+
     for packet in datagrams.iter().rev() {
         udp.send_to(packet, windows).unwrap();
     }

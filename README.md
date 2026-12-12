@@ -32,7 +32,7 @@ cd android
 1. Put the computer and phone on the same Wi-Fi network. If the Wi-Fi blocks devices from talking to each other, connect both to the phone's hotspot, or enable Windows Mobile Hotspot and connect the phone to it.
 2. Start KryptStream on Windows. On first listen, Windows Firewall may ask whether to allow the app through the firewall. Allow it on the trusted private network so the phone can connect.
 3. Open KryptStream on Android. Scan the QR code shown on Windows, or enter one of the displayed `IPv4:port` addresses manually and tap **Connect**. Android asks for camera permission when connecting; allow it when prompted.
-4. After pairing, use the Windows buttons **Start camera** and **Share screen**, or the Android direction button, to choose the stream. Android camera sends phone video to Windows; Windows screen sends the computer screen to Android. Use the direction button again to switch.
+4. After pairing, the phone camera streams to Windows. Select **Switch to PC screen** on Windows to send the computer screen to Android. Switch back with **Switch to phone camera** on Windows or **Share phone camera** on Android. When the stream is stopped, Windows offers **Start camera** and **Share screen**.
 
 ## License
 

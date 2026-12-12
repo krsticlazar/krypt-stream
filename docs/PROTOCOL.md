@@ -87,11 +87,13 @@ largest `u32` value. Discard partial buckets on stop.
 
 1. After pairing, Windows sends `START_STREAM(1)`. A Windows
    `START_STREAM` is a command and starts the specified direction. An Android
-   `START_STREAM` only requests a direction. Windows ignores a request for
-   the current direction or a request that arrives during a stop or port
-   exchange. A request that arrives when idle starts that direction. Windows
-   processes local and remote requests serially and ignores local changes
-   during a stop or port exchange too.
+   `START_STREAM` requests a direction without changing Android's local
+   stream state. Windows silently ignores Android's `START_STREAM(2)` in
+   every stream state. Screen sharing starts only from the Windows button
+   until phone-initiated start returns in Phase 5 with authenticated pairing
+   (BRIEF §17). Windows accepts Android's `START_STREAM(1)` while idle or
+   sharing its screen. Windows processes local and remote requests serially
+   and ignores changes during a stop or port exchange.
 2. On each start, both peers bind a fresh UDP socket on their local TCP
    connection's IPv4 address. Neither peer reuses a local UDP port within the
    same TCP session. If `bind(0)` returns a port already used in this TCP
@@ -116,7 +118,7 @@ largest `u32` value. Discard partial buckets on stop.
    sending the new `START_STREAM`. For a stop without a switch, wait for the
    echo and stay idle. The TCP session stays open.
 
-An Android direction change uses the request in step 1 and the same Windows
+An Android request to switch back to the camera uses step 1 and the same Windows
 stop/start sequence. An Android `STOP_STREAM` is always the echo. A stop is
 valid only for a stream started on this TCP connection with the port exchange
 complete at the endpoint receiving the stop, or as the expected echo. End the

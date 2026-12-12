@@ -45,7 +45,7 @@ internal fun PairingScreen(
     onScan: () -> Unit,
     onConnect: (String) -> Unit,
     onDisconnect: () -> Unit,
-    onDirection: (Direction) -> Unit,
+    onShareCamera: () -> Unit,
 ) {
     var address by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
@@ -63,19 +63,9 @@ internal fun PairingScreen(
                 )
                 if (direction == Direction.WINDOWS_SCREEN) {
                     ScreenVideo(screenTarget, Modifier.fillMaxWidth())
-                }
-                val requested = if (direction == Direction.WINDOWS_SCREEN) {
-                    Direction.ANDROID_CAMERA
-                } else {
-                    Direction.WINDOWS_SCREEN
-                }
-                Button(enabled = streamReady, onClick = { onDirection(requested) }) {
-                    Text(
-                        stringResource(
-                            if (requested == Direction.ANDROID_CAMERA) R.string.share_camera
-                            else R.string.show_windows_screen,
-                        ),
-                    )
+                    Button(enabled = streamReady, onClick = onShareCamera) {
+                        Text(stringResource(R.string.share_camera))
+                    }
                 }
                 Button(onClick = onDisconnect) { Text(stringResource(R.string.disconnect)) }
             }

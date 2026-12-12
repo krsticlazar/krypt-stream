@@ -67,7 +67,9 @@ internal class StreamControl(
 
     fun poll(request: Direction?) {
         val current = stream
-        if (request != null && request != direction && (current == null || current.exchangeComplete)) {
+        if (request == Direction.ANDROID_CAMERA && request != direction &&
+            (current == null || current.exchangeComplete)
+        ) {
             send(ControlMessage.StartStream(request))
         }
         current?.poll(send)

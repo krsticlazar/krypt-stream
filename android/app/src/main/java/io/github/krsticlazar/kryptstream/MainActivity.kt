@@ -84,7 +84,7 @@ class MainActivity : ComponentActivity() {
                         onScan = ::scan,
                         onConnect = { input -> connectFrom { listOf(parseManualAddress(input)) } },
                         onDisconnect = { session?.disconnect() },
-                        onDirection = { session?.requestDirection(it) },
+                        onShareCamera = { session?.requestDirection(Direction.ANDROID_CAMERA) },
                     )
                 }
             }

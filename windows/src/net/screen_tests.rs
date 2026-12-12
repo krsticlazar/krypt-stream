@@ -16,7 +16,7 @@ use super::media_stats::MediaStats;
 use super::reassembly::{Event, Frame, Reassembler};
 use super::screen_codec::{I420Frame, ScreenEncoder};
 use super::session::{CameraStatus, SessionEvent, SessionServer};
-use crate::protocol::control::{Direction, Message, Role, Stats};
+use crate::protocol::control::{Direction, Message, Role};
 use crate::protocol::media::PATH_OPEN;
 use crate::video::VideoDecoder;
 
@@ -198,16 +198,24 @@ fn loopback_static_idrs_switch_stop_and_peer_close() {
     assert_eq!(periodic.counter, 2);
     assert_eq!(periodic.timestamp_us, first.timestamp_us);
     decode_idr(&periodic);
-    assert!(matches!(
-        next(&mut phone),
-        Message::Stats(Stats {
-            frames: 2,
-            width: 1280,
-            height: 720,
-            udp_bytes: 1..,
-            ..
-        })
-    ));
+    let stats_deadline = Instant::now() + WAIT;
+    let mut reported_frames = 0;
+    let mut reported_bytes = 0u64;
+    while reported_frames < 2 {
+        assert!(
+            Instant::now() < stats_deadline,
+            "fewer than two frames reported"
+        );
+        let Message::Stats(stats) = next(&mut phone) else {
+            panic!("expected screen sender statistics");
+        };
+        if stats.frames > 0 {
+            assert_eq!((stats.width, stats.height), (1280, 720));
+        }
+        reported_frames += stats.frames;
+        reported_bytes += u64::from(stats.udp_bytes);
+    }
+    assert!(reported_bytes > 0);
 
     send(&mut phone, Message::StartStream(Direction::AndroidCamera));
     expect_stop(&mut phone);
@@ -217,7 +225,7 @@ fn loopback_static_idrs_switch_stop_and_peer_close() {
     let (camera, camera_addr) = start(&mut phone, Direction::AndroidCamera, &mut used);
     assert_eq!(camera.recv_from(&mut hello).unwrap(), (1, camera_addr));
 
-    send(&mut phone, Message::StartStream(Direction::WindowsScreen));
+    server.request_direction(Direction::WindowsScreen);
     expect_stop(&mut phone);
     send(&mut phone, Message::StopStream);
     let (screen, screen_addr) = start(&mut phone, Direction::WindowsScreen, &mut used);
@@ -230,6 +238,7 @@ fn loopback_static_idrs_switch_stop_and_peer_close() {
     expect_stop(&mut phone);
     drop(UdpSocket::bind(screen_addr).expect("stopped screen socket still bound"));
     send(&mut phone, Message::StopStream);
+    send(&mut phone, Message::StartStream(Direction::WindowsScreen));
     send(&mut phone, Message::Ping(42));
     assert_eq!(next(&mut phone), Message::Pong(42));
     assert_eq!(server.camera_snapshot().status, CameraStatus::Idle);

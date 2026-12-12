@@ -68,7 +68,7 @@ class ScreenReceiverSessionTest {
     }
 
     @Test
-    fun switchesInBothDirectionsAndRecoversAfterLossAndSurfaceRecreation() {
+    fun ignoresLocalScreenRequestThenSwitchesBothWaysAndRecoversScreenPlayback() {
         val decoders = LinkedBlockingQueue<FakeDecoder>()
         val captures = LinkedBlockingQueue<FakeCamera>()
         val events = LinkedBlockingQueue<SessionEvent>()
@@ -93,7 +93,15 @@ class ScreenReceiverSessionTest {
                         windows.send(cameraPort, byteArrayOf(1))
                         val firstCamera = captures.next()
                         session.requestDirection(Direction.WINDOWS_SCREEN)
-                        assertEquals(screen, tcp.receive())
+                        tcp.send(ControlMessage.KeyframeRequest)
+                        firstCamera.keyframeRequests.next()
+                        tcp.send(ControlMessage.Ping(8u))
+                        var reply = tcp.receive()
+                        while (reply is ControlMessage.Stats) reply = tcp.receive()
+                        assertEquals(ControlMessage.Pong(8u), reply)
+                        assertTrue(!firstCamera.closed.get())
+
+                        // Windows starts the switch after a local Share screen action.
                         tcp.stop()
                         assertTrue(firstCamera.closed.get())
                         assertPortReleased(cameraPort)
@@ -135,11 +143,16 @@ class ScreenReceiverSessionTest {
                             fragmentFrame(idr, 46u, 5u, true).forEach { windows.send(screenPort, it) }
                             val afterSurface = decoders.next()
                             assertEquals(3L, afterSurface.pictures.next())
+                            session.requestDirection(Direction.ANDROID_CAMERA)
+                            var request = tcp.receive()
+                            while (request is ControlMessage.Stats || request == ControlMessage.KeyframeRequest) {
+                                request = tcp.receive()
+                            }
+                            assertEquals(camera, request)
                             tcp.stop(afterSurfaceChange = true)
                             assertTrue(afterSurface.closed.get())
                             assertPortReleased(screenPort)
 
-                            // The return switch is initiated by Windows on the same TCP connection.
                             val nextPort = tcp.start(camera, windows)
                             assertTrue(nextPort != cameraPort && nextPort != screenPort)
                             windows.send(nextPort, byteArrayOf(1))
@@ -209,7 +222,8 @@ class ScreenReceiverSessionTest {
 
     private class FakeCamera : VideoCapture {
         val closed = AtomicBoolean()
-        override fun requestIdr() = Unit
+        val keyframeRequests = LinkedBlockingQueue<Unit>()
+        override fun requestIdr() { keyframeRequests.add(Unit) }
         override fun close() = closed.set(true)
     }
 
