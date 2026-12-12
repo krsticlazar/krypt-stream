@@ -13,6 +13,11 @@ path = "src/main.rs"
 eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "glow", "wgpu_no_default_features"] }
 # Keep only the Windows graphics backend in wgpu. Glow provides the OpenGL fallback.
 wgpu = { version = "30.0", default-features = false, features = ["dx12"] }
+qrcode = { version = "0.14", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+# Use the Windows IP Helper API for physical adapter discovery and route metrics.
+windows-sys = { version = "0.61.2", features = ["Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
 
 [dev-dependencies]
 openh264 = { version = "0.9.10", default-features = false, features = ["source"] }

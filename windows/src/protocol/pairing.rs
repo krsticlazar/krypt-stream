@@ -72,9 +72,13 @@ fn parse_port(text: &str) -> Result<u16, &'static str> {
 
 fn parse_address(text: &str) -> Result<Ipv4Addr, &'static str> {
     let address: Ipv4Addr = text.parse().map_err(|_| "invalid IPv4 address syntax")?;
-    let first = address.octets()[0];
-    if first == 0 || first == 127 || first > 223 {
+    if !is_pairing_address(address) {
         return Err("invalid first IPv4 octet");
     }
     Ok(address)
+}
+
+pub(crate) fn is_pairing_address(address: Ipv4Addr) -> bool {
+    let first = address.octets()[0];
+    (1..=223).contains(&first) && first != 127
 }
