@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::capture::{Capture, CaptureOutput, CaptureSource, FRAME_INTERVAL};
+use super::capture::{Capture, CaptureOutput, CaptureSource};
 use super::fragmentation::fragment_frame;
 use super::media_stats::MediaStats;
 use super::receive_udp::POLL;
@@ -170,27 +170,23 @@ fn encode(
 ) -> io::Result<()> {
     let mut encoder = ScreenEncoder::new()?;
     let origin = Instant::now();
-    let mut next_frame = origin;
     let mut next_idr = origin;
     let mut latest = None;
     while !shared.stopped() {
-        let now = Instant::now();
-        if now < next_frame {
-            thread::sleep(next_frame - now);
-            continue;
-        }
-        let changed = if let Ok(frame) = frames.try_recv() {
-            latest = Some(frame);
-            shared.stats.dimensions(WIDTH as u16, HEIGHT as u16);
-            true
-        } else {
-            false
+        // Capture already paces new frames. The timeout lets us send IDRs on a static desktop.
+        let changed = match frames.recv_timeout(POLL) {
+            Ok(frame) => {
+                latest = Some(frame);
+                shared.stats.dimensions(WIDTH as u16, HEIGHT as u16);
+                true
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => false,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         let Some(frame) = &latest else {
-            next_frame = now + POLL;
             continue;
         };
-        next_frame = (next_frame + FRAME_INTERVAL).max(now + FRAME_INTERVAL / 2);
+        let now = Instant::now();
         let force_idr = shared.keyframes.lock().unwrap().force(now, now >= next_idr);
         if !changed && !force_idr {
             continue;
