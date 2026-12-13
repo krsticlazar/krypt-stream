@@ -2,9 +2,14 @@
 // CameraX owns the surface until its result callback after unbinding.
 package io.github.krsticlazar.kryptstream.video
 
+import android.hardware.camera2.CameraCharacteristics
+import android.util.Log
 import android.util.Range
 import android.util.Size
 import androidx.activity.ComponentActivity
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
@@ -52,6 +57,7 @@ internal class CameraEncoderCapture(
         }, main)
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
     private fun bind(cameraProvider: ProcessCameraProvider) {
         provider = cameraProvider
         val useCase = Preview.Builder()
@@ -80,6 +86,18 @@ internal class CameraEncoderCapture(
         }
         val camera = cameraProvider.bindToLifecycle(activity, CameraSelector.DEFAULT_BACK_CAMERA, useCase)
         cameraState = camera.cameraInfo.cameraState.also { it.observe(activity, observer) }
+        val timestampSource = try {
+            Camera2CameraInfo.from(camera.cameraInfo)
+                .getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)
+        } catch (_: RuntimeException) {
+            null
+        }
+        val source = if (timestampSource == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME) {
+            "REALTIME"
+        } else {
+            "UNKNOWN"
+        }
+        Log.i("KryptStreamProbe", "Camera SENSOR_INFO_TIMESTAMP_SOURCE=$source")
     }
 
     override fun requestIdr() = encoder.requestIdr()

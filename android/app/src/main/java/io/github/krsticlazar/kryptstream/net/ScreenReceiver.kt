@@ -1,11 +1,15 @@
 // Opens the screen stream's UDP path, filters endpoints and feeds reassembled frames to playback.
 package io.github.krsticlazar.kryptstream.net
 
+import android.os.Build
+import android.util.Log
 import io.github.krsticlazar.kryptstream.protocol.ControlMessage
 import io.github.krsticlazar.kryptstream.protocol.MediaDatagram
 import io.github.krsticlazar.kryptstream.protocol.encodePathOpen
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
+import java.net.StandardSocketOptions
 import java.nio.ByteBuffer
 import java.nio.channels.DatagramChannel
 import java.time.Duration
@@ -28,6 +32,18 @@ internal class ScreenReceiver(
     private var pathOpen = false
     private lateinit var stats: StreamStats
     private lateinit var playback: ScreenPlayback
+
+    init {
+        // The mockable Android jar used by local unit tests has SDK_INT set to zero.
+        if (Build.VERSION.SDK_INT != 0) {
+            try {
+                val bytes = socket.getOption(StandardSocketOptions.SO_RCVBUF)
+                Log.i("KryptStreamProbe", "Screen receiver SO_RCVBUF=$bytes bytes")
+            } catch (_: IOException) {
+                Log.i("KryptStreamProbe", "Screen receiver SO_RCVBUF unavailable")
+            }
+        }
+    }
 
     override val localPort: Int get() = (socket.localAddress as InetSocketAddress).port
     override val exchangeComplete: Boolean get() = peer != null
