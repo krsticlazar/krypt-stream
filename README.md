@@ -1,8 +1,10 @@
 # KryptStream
 
-KryptStream is an educational and experimental prototype for direct video streaming between a Windows computer and an Android phone. It supports intentional unencrypted transmission for academic comparison. **There is no encryption yet.**
+KryptStream is an educational and experimental prototype for direct video streaming between a Windows computer and an Android phone.
 
-This prototype has not been verified on a physical phone. Windows 10 is also unverified.
+## Status
+
+Phases 0–4 are implemented, with intentionally unencrypted video streaming in both directions (phone camera to PC and PC screen to phone) for academic comparison. Testing has been limited to the PC. Verification on a physical phone and on Windows 10 is still pending. Encryption work has yet to begin.
 
 ## Requirements
 
